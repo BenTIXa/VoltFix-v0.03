@@ -1,0 +1,120 @@
+name: Build MicroBench 3D (Windows PC + Android APK)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-exe:
+    name: Build Windows PC (.exe)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip project if uploaded as ZIPa
+        run: |
+          for z in *.zip; do
+            if [ -f "$z" ]; then
+              echo "Unzipping $z..."
+              unzip -o "$z"
+            fi
+          done
+
+      - name: Install Godot 4.3 & Export Templates
+        run: |
+          mkdir -p "$HOME/godot" "$HOME/.local/share/godot/export_templates/4.3.stable"
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -O /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d "$HOME/godot"
+          chmod +x "$HOME/godot/Godot_v4.3-stable_linux.x86_64"
+
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/templates_out
+          mv /tmp/templates_out/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+
+      - name: Import & Export Windows 64-bit EXE
+        run: |
+          PROJECT_DIR=$(dirname "$(find . -name 'project.godot' | head -n 1)")
+          echo "Found Godot project in: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+          mkdir -p build/windows
+          "$HOME/godot/Godot_v4.3-stable_linux.x86_64" --headless --path . --import || true
+          "$HOME/godot/Godot_v4.3-stable_linux.x86_64" --headless --path . --export-release "Windows Desktop" build/windows/MicroBench3D.exe
+          ls -lh build/windows/
+
+      - name: Upload Windows PC Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MicroBench3D-Windows-PC
+          path: "**/build/windows/"
+
+  build-android-apk:
+    name: Build Android (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip project if uploaded as ZIP
+        run: |
+          for z in *.zip; do
+            if [ -f "$z" ]; then
+              echo "Unzipping $z..."
+              unzip -o "$z"
+            fi
+          done
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Godot 4.3 & Export Templates
+        run: |
+          mkdir -p "$HOME/godot" "$HOME/.local/share/godot/export_templates/4.3.stable" "$HOME/.config/godot"
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -O /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d "$HOME/godot"
+          chmod +x "$HOME/godot/Godot_v4.3-stable_linux.x86_64"
+
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/templates_out
+          mv /tmp/templates_out/templates/* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+
+      - name: Configure Android SDK & Debug Keystore for Godot 4.3
+        run: |
+          SDK_PATH="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "Using Android SDK: $SDK_PATH"
+          if [ ! -d "$SDK_PATH/build-tools/34.0.0" ] && [ -x "$SDK_PATH/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_PATH/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" "platforms;android-34"
+          fi
+
+          KEYSTORE="$HOME/debug.keystore"
+          keytool -genkey -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$SDK_PATH"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$KEYSTORE"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+
+      - name: Import & Export Android APK
+        run: |
+          PROJECT_DIR=$(dirname "$(find . -name 'project.godot' | head -n 1)")
+          echo "Found Godot project in: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+          mkdir -p build
+          "$HOME/godot/Godot_v4.3-stable_linux.x86_64" --headless --path . --import || true
+          "$HOME/godot/Godot_v4.3-stable_linux.x86_64" --headless --path . --export-debug "Android" build/MicroBench3D.apk
+          ls -lh build/MicroBench3D.apk
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MicroBench3D-Android-APK
+          path: "**/build/MicroBench3D.apk"
